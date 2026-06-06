@@ -40,7 +40,13 @@ app.UseMiddleware<ApiKeyMiddleware>();
 app.MapGet("/health", () => Results.Ok(new { status = "ok" }));
 
 ReadEndpoints.Map(app);
+ProjectEndpoints.Map(app);
+ProjectGroupEndpoints.Map(app);
+IssueStatusEndpoints.Map(app);
+IssueTypeEndpoints.Map(app);
+IssueLabelEndpoints.Map(app);
 IssueEndpoints.Map(app);
 CommentEndpoints.Map(app);
+CustomFieldEndpoints.Map(app);
 
 app.Run();

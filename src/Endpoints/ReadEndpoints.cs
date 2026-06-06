@@ -5,7 +5,8 @@ using EigenfocusApi.Models;
 namespace EigenfocusApi.Endpoints;
 
 /// <summary>
-/// Registers the read-only <c>GET</c> endpoints (projects, statuses, types, labels, users, issues, comments).
+/// Registers the read-only <c>GET</c> endpoints (projects, groups, statuses, types, labels,
+/// users, issues, comments, and custom-field definitions/links).
 /// </summary>
 public static class ReadEndpoints
 {
@@ -21,6 +22,13 @@ public static class ReadEndpoints
         api.MapGet("/projects/{id:long}/statuses", GetProjectStatuses);
         api.MapGet("/projects/{id:long}/types", GetProjectTypes);
         api.MapGet("/projects/{id:long}/labels", GetProjectLabels);
+        api.MapGet("/projects/{projectId:long}/custom-fields", GetProjectCustomFields);
+
+        api.MapGet("/project-groups", GetProjectGroups);
+        api.MapGet("/project-groups/{id:long}", GetProjectGroup);
+
+        api.MapGet("/custom-field-definitions", GetCustomFieldDefinitions);
+        api.MapGet("/custom-field-definitions/{id:long}", GetCustomFieldDefinition);
 
         api.MapGet("/users", GetUsers);
         api.MapGet("/users/{id:long}", GetUser);
@@ -58,7 +66,7 @@ public static class ReadEndpoints
     private static async Task<IResult> GetProjectStatuses(long id, IDbConnectionFactory factory)
     {
         using var conn = factory.Create();
-        if (!await ProjectExists(conn, id))
+        if (!await EntityChecks.ProjectExists(conn, id))
             return ApiResults.NotFound($"Project {id} does not exist.");
         var rows = await conn.QueryAsync<IssueStatus>(
             @"SELECT id, name, project_id, initial, final
@@ -70,7 +78,7 @@ public static class ReadEndpoints
     private static async Task<IResult> GetProjectTypes(long id, IDbConnectionFactory factory)
     {
         using var conn = factory.Create();
-        if (!await ProjectExists(conn, id))
+        if (!await EntityChecks.ProjectExists(conn, id))
             return ApiResults.NotFound($"Project {id} does not exist.");
         var rows = await conn.QueryAsync<IssueType>(
             @"SELECT id, name, project_id, ""default"", hex_color
@@ -82,13 +90,63 @@ public static class ReadEndpoints
     private static async Task<IResult> GetProjectLabels(long id, IDbConnectionFactory factory)
     {
         using var conn = factory.Create();
-        if (!await ProjectExists(conn, id))
+        if (!await EntityChecks.ProjectExists(conn, id))
             return ApiResults.NotFound($"Project {id} does not exist.");
         var rows = await conn.QueryAsync<IssueLabel>(
             @"SELECT id, title, project_id, hex_color
               FROM issue_labels WHERE project_id = @id ORDER BY title",
             new { id });
         return Results.Ok(rows);
+    }
+
+    private static async Task<IResult> GetProjectCustomFields(long projectId, IDbConnectionFactory factory)
+    {
+        using var conn = factory.Create();
+        if (!await EntityChecks.ProjectExists(conn, projectId))
+            return ApiResults.NotFound($"Project {projectId} does not exist.");
+        var rows = await conn.QueryAsync<ProjectCustomFieldLink>(
+            @"SELECT id, project_id, custom_field_definition_id, position, col_span_size,
+                     created_at, updated_at
+              FROM project_custom_field_links
+              WHERE project_id = @projectId
+              ORDER BY position, id",
+            new { projectId });
+        return Results.Ok(rows);
+    }
+
+    private static async Task<IResult> GetProjectGroups(IDbConnectionFactory factory)
+    {
+        using var conn = factory.Create();
+        var rows = await conn.QueryAsync<ProjectGroup>(
+            "SELECT id, name, created_at, updated_at FROM project_groups ORDER BY name");
+        return Results.Ok(rows);
+    }
+
+    private static async Task<IResult> GetProjectGroup(long id, IDbConnectionFactory factory)
+    {
+        using var conn = factory.Create();
+        var group = await conn.QuerySingleOrDefaultAsync<ProjectGroup>(
+            "SELECT id, name, created_at, updated_at FROM project_groups WHERE id = @id",
+            new { id });
+        return group is null
+            ? ApiResults.NotFound($"Project group {id} does not exist.")
+            : Results.Ok(group);
+    }
+
+    private static async Task<IResult> GetCustomFieldDefinitions(IDbConnectionFactory factory)
+    {
+        using var conn = factory.Create();
+        var rows = await CustomFieldRepository.LoadAllDefinitionsAsync(conn);
+        return Results.Ok(rows);
+    }
+
+    private static async Task<IResult> GetCustomFieldDefinition(long id, IDbConnectionFactory factory)
+    {
+        using var conn = factory.Create();
+        var definition = await CustomFieldRepository.LoadDefinitionByIdAsync(conn, id);
+        return definition is null
+            ? ApiResults.NotFound($"Custom field definition {id} does not exist.")
+            : Results.Ok(definition);
     }
 
     private static async Task<IResult> GetUsers(IDbConnectionFactory factory)
@@ -122,7 +180,7 @@ public static class ReadEndpoints
         long? parentId)
     {
         using var conn = factory.Create();
-        if (!await ProjectExists(conn, projectId))
+        if (!await EntityChecks.ProjectExists(conn, projectId))
             return ApiResults.NotFound($"Project {projectId} does not exist.");
 
         var (where, parameters) = BuildIssueFilter(projectId, statusId, typeId, assigneeId, archivingStatus, parentId);
@@ -142,7 +200,7 @@ public static class ReadEndpoints
     private static async Task<IResult> GetIssueComments(long issueId, IDbConnectionFactory factory)
     {
         using var conn = factory.Create();
-        if (!await IssueExists(conn, issueId))
+        if (!await EntityChecks.IssueExists(conn, issueId))
             return ApiResults.NotFound($"Issue {issueId} does not exist.");
         var rows = await conn.QueryAsync<IssueComment>(
             @"SELECT id, content, issue_id, author_id, created_at, updated_at
@@ -213,10 +271,4 @@ public static class ReadEndpoints
 
         return ("WHERE " + string.Join(" AND ", clauses), p);
     }
-
-    private static async Task<bool> ProjectExists(System.Data.IDbConnection conn, long id) =>
-        await conn.ExecuteScalarAsync<long>("SELECT COUNT(1) FROM projects WHERE id = @id", new { id }) > 0;
-
-    private static async Task<bool> IssueExists(System.Data.IDbConnection conn, long id) =>
-        await conn.ExecuteScalarAsync<long>("SELECT COUNT(1) FROM issues WHERE id = @id", new { id }) > 0;
 }

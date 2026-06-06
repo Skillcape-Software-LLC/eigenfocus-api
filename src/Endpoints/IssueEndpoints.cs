@@ -2,10 +2,10 @@ using System.Data;
 using System.Text.Json;
 using Dapper;
 using EigenfocusApi.Data;
-using EigenfocusApi.Models;
 
 namespace EigenfocusApi.Endpoints;
 
+/// <summary>Registers issue write endpoints: create, update, custom-fields merge, finish/unfinish, archive/unarchive, delete, reorder, and label attach/detach.</summary>
 public static class IssueEndpoints
 {
     public static void Map(IEndpointRouteBuilder app)
@@ -17,6 +17,12 @@ public static class IssueEndpoints
         api.MapPatch("/issues/{id:long}/custom-fields", UpdateCustomFields);
         api.MapPost("/issues/{id:long}/finish", FinishIssue);
         api.MapPost("/issues/{id:long}/unfinish", UnfinishIssue);
+        api.MapPost("/issues/{id:long}/archive", ArchiveIssue);
+        api.MapPost("/issues/{id:long}/unarchive", UnarchiveIssue);
+        api.MapDelete("/issues/{id:long}", DeleteIssue);
+        api.MapPost("/issues/{id:long}/move", MoveIssue);
+        api.MapPost("/issues/{id:long}/labels", AddIssueLabel);
+        api.MapDelete("/issues/{id:long}/labels/{labelId:long}", RemoveIssueLabel);
     }
 
     private static async Task<IResult> CreateIssue(
@@ -27,35 +33,35 @@ public static class IssueEndpoints
         if (body.ValueKind != JsonValueKind.Object)
             return ApiResults.BadRequest("Request body must be a JSON object.");
 
-        if (!TryGetString(body, "title", out var title) || string.IsNullOrWhiteSpace(title))
+        if (!JsonBody.TryGetString(body, "title", out var title) || string.IsNullOrWhiteSpace(title))
             return ApiResults.BadRequest("title is required.");
 
-        if (!TryGetLong(body, "statusId", out var statusId) || statusId is null)
+        if (!JsonBody.TryGetLong(body, "statusId", out var statusId) || statusId is null)
             return ApiResults.BadRequest("statusId is required.");
-        if (!TryGetLong(body, "typeId", out var typeId) || typeId is null)
+        if (!JsonBody.TryGetLong(body, "typeId", out var typeId) || typeId is null)
             return ApiResults.BadRequest("typeId is required.");
 
-        TryGetString(body, "description", out var description);
-        TryGetLong(body, "assigneeId", out var assigneeId);
-        TryGetLong(body, "parentId", out var parentId);
-        TryGetDate(body, "dueDate", out var dueDate);
-        TryGetDate(body, "startDate", out var startDate);
-        TryGetDate(body, "endDate", out var endDate);
+        JsonBody.TryGetString(body, "description", out var description);
+        JsonBody.TryGetLong(body, "assigneeId", out var assigneeId);
+        JsonBody.TryGetLong(body, "parentId", out var parentId);
+        JsonBody.TryGetDate(body, "dueDate", out var dueDate);
+        JsonBody.TryGetDate(body, "startDate", out var startDate);
+        JsonBody.TryGetDate(body, "endDate", out var endDate);
         var labelIds = ReadLabelIds(body);
 
         using var conn = factory.Create();
 
-        if (!await ProjectExists(conn, projectId))
+        if (!await EntityChecks.ProjectExists(conn, projectId))
             return ApiResults.NotFound($"Project {projectId} does not exist.");
-        if (!await BelongsToProject(conn, "issue_statuses", statusId.Value, projectId))
+        if (!await EntityChecks.BelongsToProject(conn, "issue_statuses", statusId.Value, projectId))
             return ApiResults.Conflict($"statusId {statusId} does not belong to project {projectId}.");
-        if (!await BelongsToProject(conn, "issue_types", typeId.Value, projectId))
+        if (!await EntityChecks.BelongsToProject(conn, "issue_types", typeId.Value, projectId))
             return ApiResults.Conflict($"typeId {typeId} does not belong to project {projectId}.");
-        if (assigneeId.HasValue && !await UserExists(conn, assigneeId.Value))
+        if (assigneeId.HasValue && !await EntityChecks.UserExists(conn, assigneeId.Value))
             return ApiResults.Conflict($"assigneeId {assigneeId} does not exist.");
         foreach (var labelId in labelIds)
         {
-            if (!await BelongsToProject(conn, "issue_labels", labelId, projectId))
+            if (!await EntityChecks.BelongsToProject(conn, "issue_labels", labelId, projectId))
                 return ApiResults.Conflict($"labelId {labelId} does not belong to project {projectId}.");
         }
 
@@ -128,68 +134,68 @@ public static class IssueEndpoints
         var p = new DynamicParameters();
         p.Add("id", id);
 
-        if (TryGetProperty(body, "title", out var titleProp))
+        if (JsonBody.TryGetProperty(body, "title", out var titleProp))
         {
             if (titleProp.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(titleProp.GetString()))
                 return ApiResults.BadRequest("title cannot be blank.");
             updates.Add("title = @title");
             p.Add("title", titleProp.GetString());
         }
-        if (TryGetProperty(body, "description", out var descProp))
+        if (JsonBody.TryGetProperty(body, "description", out var descProp))
         {
             updates.Add("description = @description");
             p.Add("description", descProp.ValueKind == JsonValueKind.Null ? null : descProp.GetString());
         }
-        if (TryGetProperty(body, "statusId", out var statusProp))
+        if (JsonBody.TryGetProperty(body, "statusId", out var statusProp))
         {
-            if (!TryReadLong(statusProp, out var statusId) || statusId is null)
+            if (!JsonBody.TryReadLong(statusProp, out var statusId) || statusId is null)
                 return ApiResults.BadRequest("statusId must be a number.");
-            if (!await BelongsToProject(conn, "issue_statuses", statusId.Value, projectId))
+            if (!await EntityChecks.BelongsToProject(conn, "issue_statuses", statusId.Value, projectId))
                 return ApiResults.Conflict($"statusId {statusId} does not belong to project {projectId}.");
             updates.Add("status_id = @statusId");
             p.Add("statusId", statusId.Value);
         }
-        if (TryGetProperty(body, "typeId", out var typeProp))
+        if (JsonBody.TryGetProperty(body, "typeId", out var typeProp))
         {
-            if (!TryReadLong(typeProp, out var typeId) || typeId is null)
+            if (!JsonBody.TryReadLong(typeProp, out var typeId) || typeId is null)
                 return ApiResults.BadRequest("typeId must be a number.");
-            if (!await BelongsToProject(conn, "issue_types", typeId.Value, projectId))
+            if (!await EntityChecks.BelongsToProject(conn, "issue_types", typeId.Value, projectId))
                 return ApiResults.Conflict($"typeId {typeId} does not belong to project {projectId}.");
             updates.Add("type_id = @typeId");
             p.Add("typeId", typeId.Value);
         }
-        if (TryGetProperty(body, "assigneeId", out var assigneeProp))
+        if (JsonBody.TryGetProperty(body, "assigneeId", out var assigneeProp))
         {
-            if (!TryReadLong(assigneeProp, out var assigneeId))
+            if (!JsonBody.TryReadLong(assigneeProp, out var assigneeId))
                 return ApiResults.BadRequest("assigneeId must be a number or null.");
-            if (assigneeId.HasValue && !await UserExists(conn, assigneeId.Value))
+            if (assigneeId.HasValue && !await EntityChecks.UserExists(conn, assigneeId.Value))
                 return ApiResults.Conflict($"assigneeId {assigneeId} does not exist.");
             updates.Add("assignee_id = @assigneeId");
             p.Add("assigneeId", assigneeId);
         }
-        if (TryGetProperty(body, "dueDate", out var dueProp))
+        if (JsonBody.TryGetProperty(body, "dueDate", out var dueProp))
         {
-            if (!TryReadDate(dueProp, out var dueDate))
+            if (!JsonBody.TryReadDate(dueProp, out var dueDate))
                 return ApiResults.BadRequest("dueDate must be a date string or null.");
             updates.Add("due_date = @dueDate");
             p.Add("dueDate", dueDate);
         }
-        if (TryGetProperty(body, "startDate", out var startProp))
+        if (JsonBody.TryGetProperty(body, "startDate", out var startProp))
         {
-            if (!TryReadDate(startProp, out var startDate))
+            if (!JsonBody.TryReadDate(startProp, out var startDate))
                 return ApiResults.BadRequest("startDate must be a date string or null.");
             updates.Add("start_date = @startDate");
             p.Add("startDate", startDate);
         }
-        if (TryGetProperty(body, "endDate", out var endProp))
+        if (JsonBody.TryGetProperty(body, "endDate", out var endProp))
         {
-            if (!TryReadDate(endProp, out var endDate))
+            if (!JsonBody.TryReadDate(endProp, out var endDate))
                 return ApiResults.BadRequest("endDate must be a date string or null.");
             updates.Add("end_date = @endDate");
             p.Add("endDate", endDate);
         }
 
-        var hasLabelIds = TryGetProperty(body, "labelIds", out var labelIdsProp);
+        var hasLabelIds = JsonBody.TryGetProperty(body, "labelIds", out var labelIdsProp);
         List<long>? newLabelIds = null;
         if (hasLabelIds)
         {
@@ -198,9 +204,9 @@ public static class IssueEndpoints
             newLabelIds = new List<long>();
             foreach (var el in labelIdsProp.EnumerateArray())
             {
-                if (!TryReadLong(el, out var labelId) || labelId is null)
+                if (!JsonBody.TryReadLong(el, out var labelId) || labelId is null)
                     return ApiResults.BadRequest("labelIds entries must be numbers.");
-                if (!await BelongsToProject(conn, "issue_labels", labelId.Value, projectId))
+                if (!await EntityChecks.BelongsToProject(conn, "issue_labels", labelId.Value, projectId))
                     return ApiResults.Conflict($"labelId {labelId} does not belong to project {projectId}.");
                 newLabelIds.Add(labelId.Value);
             }
@@ -262,7 +268,7 @@ public static class IssueEndpoints
         var rawCurrent = await conn.QuerySingleOrDefaultAsync<string?>(
             "SELECT custom_fields FROM issues WHERE id = @id",
             new { id });
-        if (rawCurrent is null && !await IssueExists(conn, id))
+        if (rawCurrent is null && !await EntityChecks.IssueExists(conn, id))
             return ApiResults.NotFound($"Issue {id} does not exist.");
 
         var merged = MergeCustomFields(rawCurrent, body);
@@ -276,21 +282,176 @@ public static class IssueEndpoints
     }
 
     private static async Task<IResult> FinishIssue(long id, IDbConnectionFactory factory) =>
-        await SetFinishedAt(id, factory, DateTime.UtcNow);
+        await SetTimestampColumn(id, factory, "finished_at", DateTime.UtcNow);
 
     private static async Task<IResult> UnfinishIssue(long id, IDbConnectionFactory factory) =>
-        await SetFinishedAt(id, factory, null);
+        await SetTimestampColumn(id, factory, "finished_at", null);
 
-    private static async Task<IResult> SetFinishedAt(long id, IDbConnectionFactory factory, DateTime? finishedAt)
+    private static async Task<IResult> ArchiveIssue(long id, IDbConnectionFactory factory) =>
+        await SetTimestampColumn(id, factory, "archived_at", DateTime.UtcNow);
+
+    private static async Task<IResult> UnarchiveIssue(long id, IDbConnectionFactory factory) =>
+        await SetTimestampColumn(id, factory, "archived_at", null);
+
+    /// <summary>
+    /// Sets a nullable timestamp column (<c>finished_at</c> / <c>archived_at</c>) on an issue and returns the hydrated issue.
+    /// The column name is a fixed internal literal — never caller-supplied — so string interpolation here is safe.
+    /// </summary>
+    private static async Task<IResult> SetTimestampColumn(long id, IDbConnectionFactory factory, string column, DateTime? value)
     {
         using var conn = factory.Create();
-        if (!await IssueExists(conn, id))
+        if (!await EntityChecks.IssueExists(conn, id))
             return ApiResults.NotFound($"Issue {id} does not exist.");
 
         var now = DateTime.UtcNow;
         await conn.ExecuteAsync(
-            "UPDATE issues SET finished_at = @finishedAt, updated_at = @now WHERE id = @id",
-            new { id, finishedAt, now });
+            $"UPDATE issues SET {column} = @value, updated_at = @now WHERE id = @id",
+            new { id, value, now });
+
+        var issue = await IssueRepository.LoadByIdAsync(conn, id);
+        return Results.Ok(issue);
+    }
+
+    private static async Task<IResult> DeleteIssue(long id, IDbConnectionFactory factory)
+    {
+        using var conn = factory.Create();
+        if (!await EntityChecks.IssueExists(conn, id))
+            return ApiResults.NotFound($"Issue {id} does not exist.");
+
+        // Run the precondition checks inside the transaction so a concurrent Rails writer can't
+        // unarchive the issue, add a child, or log time between the guard and the DELETE (WAL TOCTOU).
+        using var tx = conn.BeginTransaction();
+
+        var archivedAt = await conn.ExecuteScalarAsync<DateTime?>(
+            "SELECT archived_at FROM issues WHERE id = @id", new { id }, tx);
+        if (archivedAt is null)
+            return ApiResults.Conflict($"Issue {id} must be archived before it can be deleted.");
+
+        var childCount = await conn.ExecuteScalarAsync<long>(
+            "SELECT COUNT(1) FROM issues WHERE parent_id = @id", new { id }, tx);
+        if (childCount > 0)
+            return ApiResults.Conflict($"Issue {id} has {childCount} child issue(s); reparent or delete them first.");
+
+        var timeEntryCount = await conn.ExecuteScalarAsync<long>(
+            "SELECT COUNT(1) FROM time_entries WHERE issue_id = @id", new { id }, tx);
+        if (timeEntryCount > 0)
+            return ApiResults.Conflict($"Issue {id} has {timeEntryCount} time entr(y/ies); clear them first.");
+
+        await conn.ExecuteAsync("DELETE FROM issue_label_links WHERE issue_id = @id", new { id }, tx);
+        await conn.ExecuteAsync("DELETE FROM grouping_issue_allocations WHERE issue_id = @id", new { id }, tx);
+        await conn.ExecuteAsync("DELETE FROM issue_comments WHERE issue_id = @id", new { id }, tx);
+        await conn.ExecuteAsync("DELETE FROM issues WHERE id = @id", new { id }, tx);
+        tx.Commit();
+
+        return Results.NoContent();
+    }
+
+    private static async Task<IResult> MoveIssue(long id, JsonElement body, IDbConnectionFactory factory)
+    {
+        if (body.ValueKind != JsonValueKind.Object)
+            return ApiResults.BadRequest("Request body must be a JSON object.");
+        if (!JsonBody.TryGetProperty(body, "afterIssueId", out var afterProp))
+            return ApiResults.BadRequest("afterIssueId is required (use null to move to the front).");
+        if (!JsonBody.TryReadLong(afterProp, out var afterIssueId))
+            return ApiResults.BadRequest("afterIssueId must be a number or null.");
+        if (afterIssueId == id)
+            return ApiResults.BadRequest("afterIssueId cannot be the issue being moved.");
+
+        using var conn = factory.Create();
+        var projectIdNullable = await conn.QuerySingleOrDefaultAsync<long?>(
+            "SELECT project_id FROM issues WHERE id = @id", new { id });
+        if (projectIdNullable is null)
+            return ApiResults.NotFound($"Issue {id} does not exist.");
+        var projectId = projectIdNullable.Value;
+
+        if (afterIssueId.HasValue)
+        {
+            var afterProject = await conn.QuerySingleOrDefaultAsync<long?>(
+                "SELECT project_id FROM issues WHERE id = @aid", new { aid = afterIssueId.Value });
+            if (afterProject is null)
+                return ApiResults.Conflict($"afterIssueId {afterIssueId} does not exist.");
+            if (afterProject != projectId)
+                return ApiResults.Conflict($"afterIssueId {afterIssueId} belongs to a different project.");
+        }
+
+        using var tx = conn.BeginTransaction();
+
+        var order = (await conn.QueryAsync<long>(
+            "SELECT id FROM issues WHERE project_id = @projectId ORDER BY rank",
+            new { projectId }, tx)).ToList();
+        order.Remove(id);
+
+        var afterIndex = afterIssueId is null ? -1 : order.IndexOf(afterIssueId.Value);
+        if (afterIssueId is not null && afterIndex < 0)
+            return ApiResults.Conflict($"afterIssueId {afterIssueId} was removed before the move completed; retry.");
+        var insertAt = afterIndex + 1;
+        order.Insert(insertAt, id);
+
+        // Bump every existing rank clear of the target 1..N range so the renumber can't trip the
+        // UNIQUE(project_id, rank) index, then assign contiguous ranks in the new order.
+        var maxRank = await conn.ExecuteScalarAsync<long>(
+            "SELECT COALESCE(MAX(rank), 0) FROM issues WHERE project_id = @projectId",
+            new { projectId }, tx);
+        await conn.ExecuteAsync(
+            "UPDATE issues SET rank = rank + @offset WHERE project_id = @projectId",
+            new { offset = maxRank + 1, projectId }, tx);
+
+        // O(N) one UPDATE per issue in the project. N is small in practice (issues per project);
+        // a single CASE statement would avoid the round trips if this ever becomes a hotspot.
+        for (var i = 0; i < order.Count; i++)
+        {
+            await conn.ExecuteAsync(
+                "UPDATE issues SET rank = @rank WHERE id = @issueId",
+                new { rank = (long)(i + 1), issueId = order[i] }, tx);
+        }
+
+        // Only the moved issue's updated_at is bumped: from the caller's perspective the sibling
+        // issues did not change, just their relative position.
+        await conn.ExecuteAsync(
+            "UPDATE issues SET updated_at = @now WHERE id = @id",
+            new { now = DateTime.UtcNow, id }, tx);
+
+        tx.Commit();
+
+        var issue = await IssueRepository.LoadByIdAsync(conn, id);
+        return Results.Ok(issue);
+    }
+
+    private static async Task<IResult> AddIssueLabel(long id, JsonElement body, IDbConnectionFactory factory)
+    {
+        if (body.ValueKind != JsonValueKind.Object)
+            return ApiResults.BadRequest("Request body must be a JSON object.");
+        if (!JsonBody.TryGetLong(body, "labelId", out var labelId) || labelId is null)
+            return ApiResults.BadRequest("labelId is required.");
+
+        using var conn = factory.Create();
+        var projectIdNullable = await conn.QuerySingleOrDefaultAsync<long?>(
+            "SELECT project_id FROM issues WHERE id = @id", new { id });
+        if (projectIdNullable is null)
+            return ApiResults.NotFound($"Issue {id} does not exist.");
+
+        if (!await EntityChecks.BelongsToProject(conn, "issue_labels", labelId.Value, projectIdNullable.Value))
+            return ApiResults.Conflict($"labelId {labelId} does not belong to project {projectIdNullable.Value}.");
+
+        var now = DateTime.UtcNow;
+        await conn.ExecuteAsync(
+            @"INSERT OR IGNORE INTO issue_label_links (issue_id, issue_label_id, created_at, updated_at)
+              VALUES (@id, @labelId, @now, @now)",
+            new { id, labelId = labelId.Value, now });
+
+        var issue = await IssueRepository.LoadByIdAsync(conn, id);
+        return Results.Ok(issue);
+    }
+
+    private static async Task<IResult> RemoveIssueLabel(long id, long labelId, IDbConnectionFactory factory)
+    {
+        using var conn = factory.Create();
+        if (!await EntityChecks.IssueExists(conn, id))
+            return ApiResults.NotFound($"Issue {id} does not exist.");
+
+        await conn.ExecuteAsync(
+            "DELETE FROM issue_label_links WHERE issue_id = @id AND issue_label_id = @labelId",
+            new { id, labelId });
 
         var issue = await IssueRepository.LoadByIdAsync(conn, id);
         return Results.Ok(issue);
@@ -319,91 +480,13 @@ public static class IssueEndpoints
     private static List<long> ReadLabelIds(JsonElement body)
     {
         var list = new List<long>();
-        if (!TryGetProperty(body, "labelIds", out var prop)) return list;
+        if (!JsonBody.TryGetProperty(body, "labelIds", out var prop)) return list;
         if (prop.ValueKind != JsonValueKind.Array) return list;
         foreach (var el in prop.EnumerateArray())
         {
-            if (TryReadLong(el, out var labelId) && labelId.HasValue)
+            if (JsonBody.TryReadLong(el, out var labelId) && labelId.HasValue)
                 list.Add(labelId.Value);
         }
         return list;
     }
-
-    private static bool TryGetProperty(JsonElement obj, string name, out JsonElement value)
-    {
-        foreach (var prop in obj.EnumerateObject())
-        {
-            if (string.Equals(prop.Name, name, StringComparison.Ordinal))
-            {
-                value = prop.Value;
-                return true;
-            }
-        }
-        value = default;
-        return false;
-    }
-
-    private static bool TryGetString(JsonElement obj, string name, out string? value)
-    {
-        if (TryGetProperty(obj, name, out var prop))
-        {
-            value = prop.ValueKind == JsonValueKind.Null ? null : prop.GetString();
-            return true;
-        }
-        value = null;
-        return false;
-    }
-
-    private static bool TryGetLong(JsonElement obj, string name, out long? value)
-    {
-        if (TryGetProperty(obj, name, out var prop))
-            return TryReadLong(prop, out value);
-        value = null;
-        return false;
-    }
-
-    private static bool TryReadLong(JsonElement el, out long? value)
-    {
-        if (el.ValueKind == JsonValueKind.Null) { value = null; return true; }
-        if (el.ValueKind == JsonValueKind.Number && el.TryGetInt64(out var n)) { value = n; return true; }
-        value = null;
-        return false;
-    }
-
-    private static bool TryGetDate(JsonElement obj, string name, out DateTime? value)
-    {
-        if (TryGetProperty(obj, name, out var prop))
-            return TryReadDate(prop, out value);
-        value = null;
-        return false;
-    }
-
-    private static bool TryReadDate(JsonElement el, out DateTime? value)
-    {
-        if (el.ValueKind == JsonValueKind.Null) { value = null; return true; }
-        if (el.ValueKind == JsonValueKind.String
-            && DateTime.TryParse(el.GetString(), System.Globalization.CultureInfo.InvariantCulture,
-                System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal,
-                out var dt))
-        {
-            value = dt;
-            return true;
-        }
-        value = null;
-        return false;
-    }
-
-    private static async Task<bool> ProjectExists(IDbConnection conn, long id) =>
-        await conn.ExecuteScalarAsync<long>("SELECT COUNT(1) FROM projects WHERE id = @id", new { id }) > 0;
-
-    private static async Task<bool> IssueExists(IDbConnection conn, long id) =>
-        await conn.ExecuteScalarAsync<long>("SELECT COUNT(1) FROM issues WHERE id = @id", new { id }) > 0;
-
-    private static async Task<bool> UserExists(IDbConnection conn, long id) =>
-        await conn.ExecuteScalarAsync<long>("SELECT COUNT(1) FROM users WHERE id = @id", new { id }) > 0;
-
-    private static async Task<bool> BelongsToProject(IDbConnection conn, string table, long rowId, long projectId) =>
-        await conn.ExecuteScalarAsync<long>(
-            $"SELECT COUNT(1) FROM {table} WHERE id = @rowId AND project_id = @projectId",
-            new { rowId, projectId }) > 0;
 }
