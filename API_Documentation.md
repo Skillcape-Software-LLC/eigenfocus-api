@@ -32,7 +32,7 @@ X-API-Key: <your-key>
 # compose.yml
 environment:
   - ApiKey=your-secret-key-here
-  - ConnectionStrings__DefaultConnection=Data Source=/data/database/production.sqlite3;Mode=ReadWrite;Cache=Shared;Journal Mode=WAL
+  - ConnectionStrings__DefaultConnection=Data Source=/data/database/production.sqlite3;Mode=ReadWrite;Cache=Shared
 ```
 
 Middleware rejects missing or invalid keys with `401 Unauthorized`.
@@ -571,9 +571,11 @@ All errors return a consistent envelope:
 
 ## Implementation Notes
 
-- **WAL mode:** Required to avoid `SQLITE_BUSY` lock contention with Eigenfocus writing concurrently. Set in connection string: `Journal Mode=WAL`
-- **`comments_count`:** Rails counter cache — no DB trigger. Must be maintained manually: increment on comment insert, decrement on comment delete, in the same transaction.
+- **WAL mode:** Required to avoid `SQLITE_BUSY` lock contention with Eigenfocus writing concurrently. Issued as `PRAGMA journal_mode=WAL;` on every opened connection in `DbConnectionFactory` — **not** in the connection string (`Microsoft.Data.Sqlite` rejects the `Journal Mode` keyword).
+- **`comments_count`:** Rails counter cache — no DB trigger. Maintained manually: increment on comment insert, decrement on comment delete (floored at 0), in the same transaction.
 - **`custom_fields`:** Read-merge-write pattern. Never overwrite the full blob from a partial update request.
-- **`rank`:** Assign `MAX(rank) + 1` on issue create. Never expose reorder endpoints — rank manipulation belongs to the app.
+- **`rank`:** Assigned `MAX(rank) + 1` on issue create. Reordering is exposed via `POST /api/issues/{id}/move` (`afterIssueId`), which renumbers the project's issues to a contiguous `1..N` sequence inside a transaction so the `UNIQUE(project_id, rank)` index never collides mid-update.
+- **Concurrency-safe guards:** Delete/reorder precondition checks run **inside** the same transaction as the write so a concurrent Eigenfocus writer cannot invalidate them between check and commit.
 - **camelCase:** Configure `JsonSerializerOptions` with `PropertyNamingPolicy = JsonNamingPolicy.CamelCase`.
 - **Scoped validation:** `statusId`, `typeId`, and `labelIds` must all be validated against the issue's `project_id` — not just existence, but project membership.
+- **Soft delete:** Projects have no hard `DELETE`; `archive`/`unarchive` is the lifecycle. Deletes for groups, statuses, types, and custom-field definitions are **guarded** — they return `409` while dependent rows still reference them.
