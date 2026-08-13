@@ -8,5 +8,10 @@ services:
     environment:
       - ApiKey=your-secret-key-here
       - ConnectionStrings__DefaultConnection=Data Source=/data/database/production.sqlite3;Mode=ReadWrite;Cache=Shared
+      - Notifications__Enabled=false
+      - Notifications__PollIntervalMinutes=5
+      - Notifications__SendGridApiKey=SG.replace-me
+      - Notifications__FromAddress=notifications@example.com
+      - Notifications__IssueUrlTemplate=https://eigenfocus.example.com/issues/{issueId}
     volumes:
       - ./app-data:/data

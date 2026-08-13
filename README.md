@@ -66,6 +66,23 @@ A `200 OK` from `/health` means the container is up. From there, hit any endpoin
 
 WAL journaling is enabled automatically on every connection the API opens, so this service will not block the Rails app's writers (and vice versa). You don't need — and shouldn't add — `Journal Mode=WAL` to the connection string yourself.
 
+### @mention email notifications (optional)
+
+Off by default. When enabled, a background poller checks for new comments every few minutes and emails a user whenever their alias is `@mentioned` in a comment, via [SendGrid](https://sendgrid.com/).
+
+| Variable | Required | Description |
+|---|---|---|
+| `Notifications__Enabled` | no | `true` to turn the poller on. Defaults to `false`. |
+| `Notifications__PollIntervalMinutes` | no | How often to check for new comments. Defaults to `5`. |
+| `Notifications__MentionPrefix` | no | The sigil that marks a mention. Defaults to `@`. |
+| `Notifications__SendGridApiKey` | yes, if enabled | Your SendGrid API key. |
+| `Notifications__FromAddress` | yes, if enabled | The "from" address notification emails are sent as. |
+| `Notifications__FromName` | no | The "from" display name. Defaults to `Eigenfocus`. |
+| `Notifications__IssueUrlTemplate` | no | A URL template containing `{issueId}`, used to link the issue title in the email. Left blank, the title is plain text. |
+| `Notifications__StateFilePath` | no | Where the poller persists its progress marker. Defaults to `/data/notification-state.json` (inside the mounted `/data` volume, so it survives container restarts). |
+
+A misconfigured notification setup (enabled with no SendGrid key, for example) logs an error at startup but does not stop the API from serving requests.
+
 ## Authenticating requests
 
 Every request must include the API key:

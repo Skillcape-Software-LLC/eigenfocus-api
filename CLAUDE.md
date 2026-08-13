@@ -154,6 +154,17 @@ References from one table to another are validated against `project_id` before t
 
 Column names in the SELECT/INSERT/UPDATE strings (e.g. `archived_at`, `time_tracking_enabled`, `open_to_all_users`, `group_id`, `hex_color`, `comments_count`) were inferred from the Rails snake_case conventions described in `API_Documentation.md` and have not yet been validated against a real `production.sqlite3`. The first run will surface any mismatches as Dapper / SQLite errors; the fix is a mechanical column-name update in the affected query — do not refactor the surrounding code.
 
+This applies equally to `NotificationRepository`'s `users.account_id` and `accounts.email` columns (see "Background Notifications" below) — unvalidated, fix mechanically if wrong.
+
+### Background Notifications
+
+A polling background service (`src/Notifications/MentionPollingService.cs`, a `BackgroundService`) scans new `issue_comments` for `@alias` tags and emails the mentioned user a summary of the issue via SendGrid. It is off by default (`Notifications:Enabled = false`) and fully configured through the `Notifications:*` section (see `appsettings.json` / `compose.yml`), the same way `ApiKey` is configured.
+
+- **Read-only against `production.sqlite3`.** This feature never writes to the Rails-owned schema — no new tables, no counter caches, no `updated_at`. Nothing in `src/Notifications/` or `NotificationRepository` opens an `IDbTransaction`.
+- **Watermark lives outside the database.** The last-processed `issue_comments.id` is persisted to a JSON file (`Notifications:StateFilePath`, default `/data/notification-state.json`) via `NotificationStateStore`, not to a DB table — a non-Rails table in `production.sqlite3` would risk colliding with Rails migrations.
+- **`accounts` carve-out.** `users` has no email column (see "Data Access" above — email lives on `accounts`, which this API otherwise never joins). `NotificationRepository.LoadRecipientEmailAsync` is an intentional, narrow exception: it joins `users` to `accounts` solely to resolve a mention recipient's email address inside the poller. This does **not** change the public `/api/users` response shape or any other endpoint — email is never exposed over the HTTP API. Do not extend this join to any other query or endpoint; if a future feature needs broader `accounts` access, treat that as a separate, deliberate decision.
+- New background/polling jobs belong in `src/Notifications/` (or a similarly named sibling directory) following this shape: a `BackgroundService` for the loop, a typed `Options` POCO with a `Validate()` method that returns a string instead of throwing, and log-and-continue error handling so a misconfigured or failing background job degrades to "feature off" rather than crashing the API.
+
 ### Exemplar Feature
 
 > When adding a new write endpoint, follow the pattern established by **create-issue**.

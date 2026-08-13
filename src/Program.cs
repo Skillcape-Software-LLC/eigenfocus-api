@@ -4,6 +4,7 @@ using Dapper;
 using EigenfocusApi.Auth;
 using EigenfocusApi.Data;
 using EigenfocusApi.Endpoints;
+using EigenfocusApi.Notifications;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -17,6 +18,12 @@ builder.Services.ConfigureHttpJsonOptions(options =>
 });
 
 builder.Services.AddSingleton<IDbConnectionFactory, DbConnectionFactory>();
+
+builder.Services.AddOptions<NotificationOptions>()
+    .Bind(builder.Configuration.GetSection(NotificationOptions.SectionName));
+builder.Services.AddSingleton<NotificationStateStore>();
+builder.Services.AddSingleton<SendGridEmailSender>();
+builder.Services.AddHostedService<MentionPollingService>();
 
 var app = builder.Build();
 
