@@ -154,7 +154,7 @@ References from one table to another are validated against `project_id` before t
 
 Column names in the SELECT/INSERT/UPDATE strings (e.g. `archived_at`, `time_tracking_enabled`, `open_to_all_users`, `group_id`, `hex_color`, `comments_count`) were inferred from the Rails snake_case conventions described in `API_Documentation.md` and have not yet been validated against a real `production.sqlite3`. The first run will surface any mismatches as Dapper / SQLite errors; the fix is a mechanical column-name update in the affected query — do not refactor the surrounding code.
 
-This applies equally to `NotificationRepository`'s `users.account_id` and `accounts.email` columns (see "Background Notifications" below) — unvalidated, fix mechanically if wrong.
+`NotificationRepository`'s `accounts` join (see "Background Notifications" below) has been validated against production: there is no `users.account_id` column — the FK runs the other way, `accounts.user_id -> users.id`. `LoadRecipientEmailAsync` queries `accounts` directly on `user_id = @userId`; it does not join through `users` at all.
 
 ### Background Notifications
 

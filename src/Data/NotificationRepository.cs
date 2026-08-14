@@ -43,9 +43,8 @@ public static class NotificationRepository
     /// </summary>
     public static async Task<string?> LoadRecipientEmailAsync(IDbConnection conn, long userId) =>
         await conn.ExecuteScalarAsync<string?>(
-            @"SELECT a.email FROM users u
-              INNER JOIN accounts a ON a.id = u.account_id
-              WHERE u.id = @userId",
+            @"SELECT a.email FROM accounts a
+              WHERE a.user_id = @userId",
             new { userId });
 
     /// <summary>Display names for the project, status, and type an issue points at. Null when the issue row is gone.</summary>
